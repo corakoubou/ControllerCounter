@@ -45,6 +45,9 @@ namespace ControllerCounter
             var refresh = new Button { Text = "更新", AutoSize = true };
             refresh.Click += (s, e) => RefreshHistory();
             filters.Controls.Add(refresh);
+            var deleteTitles = new Button { Text = "タイトルを選んで削除", AutoSize = true };
+            deleteTitles.Click += (s, e) => DeleteTitleHistory();
+            filters.Controls.Add(deleteTitles);
             var deleteHistory = new Button { Text = "履歴をすべて削除", AutoSize = true, ForeColor = Color.Firebrick };
             deleteHistory.Click += (s, e) => DeleteAllHistory();
             filters.Controls.Add(deleteHistory);

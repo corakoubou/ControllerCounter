@@ -86,6 +86,64 @@ namespace ControllerCounter
         private readonly string directory;
         public HistoryStore(string directory) { this.directory = directory; }
 
+        private IEnumerable<string> DailyFiles()
+        {
+            foreach (string folder in new[] { directory, Path.Combine(directory, "Windows") })
+            {
+                if (!Directory.Exists(folder)) continue;
+                foreach (string path in Directory.EnumerateFiles(folder, "*.csv"))
+                {
+                    DateTime date;
+                    if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(path), "yyyy-MM-dd",
+                        CultureInfo.InvariantCulture, DateTimeStyles.None, out date)) yield return path;
+                }
+            }
+        }
+
+        public static bool MatchesTitles(string title, IEnumerable<string> patterns)
+        {
+            return patterns.Any(p => !string.IsNullOrWhiteSpace(p) &&
+                (title ?? "").IndexOf(p.Trim(), StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        public List<string> RecordedTitles()
+        {
+            var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in DailyFiles())
+                foreach (string line in File.ReadLines(file))
+                {
+                    var cells = ParseCsv(line);
+                    if (cells.Length == 9 && cells[0] != "Time" && !string.IsNullOrWhiteSpace(cells[8])) titles.Add(cells[8]);
+                }
+            return titles.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public int DeleteTitles(IEnumerable<string> titles)
+        {
+            var patterns = titles.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).ToArray();
+            if (patterns.Length == 0) return 0;
+            int deleted = 0;
+            foreach (string file in DailyFiles())
+            {
+                string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                int matches = 0;
+                try
+                {
+                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                        foreach (string line in File.ReadLines(file))
+                        {
+                            var cells = ParseCsv(line);
+                            if (cells.Length == 9 && cells[0] != "Time" && MatchesTitles(cells[8], patterns)) matches++;
+                            else writer.WriteLine(line);
+                        }
+                    // Replace each completed file atomically; unrelated and malformed rows are retained.
+                    if (matches > 0) { File.Replace(temporary, file, null); deleted += matches; }
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            }
+            return deleted;
+        }
+
         public int DeleteAll()
         {
             // Only recognized daily files belong to this feature. Never remove

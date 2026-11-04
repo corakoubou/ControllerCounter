@@ -32,6 +32,13 @@ namespace ControllerCounter
             return owner != null && excludedTitles.Any(t => owner.Title.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
+        public void ClearTitles(IEnumerable<string> titles)
+        {
+            var patterns = titles.ToArray();
+            foreach (string key in pending.Where(p => HistoryStore.MatchesTitles(p.Value.WindowTitle, patterns))
+                .Select(p => p.Key).ToArray()) pending.Remove(key);
+        }
+
         public void ClearPending() { pending.Clear(); }
         public void BeginDrag(WindowIdentity owner) { dragOwner = owner ?? WindowIdentity.Unknown; }
         public void EndDrag() { dragOwner = null; }

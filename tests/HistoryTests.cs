@@ -304,6 +304,29 @@ internal static class HistoryTests
             var noMatches = HistoryStore.FillChartGaps(new HistoryRecord[0], TimeSpan.FromMinutes(1), gapStart, gapStart.AddMinutes(2));
             Check(noMatches.Count == 3 && noMatches.All(r => r.Values.All(v => v == 0)),
                 "An unmatched artwork filter can show zero points across the recorded period");
+            string titleDirectory = Path.Combine(directory, "title-deletion");
+            var titleStore = new HistoryStore(titleDirectory);
+            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "Private, \"Note\"", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
+            titleStore.Append(new HistoryRecord { Time = start.AddDays(45), WindowTitle = "PRIVATE other" });
+            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "公開作品" });
+            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "秘密作品" });
+            File.WriteAllText(Path.Combine(titleDirectory, "2026-10-25.csv"), "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels\n" + start.ToString("o") + ",1,0,0,0,0,0\n");
+            string titleFile = Path.Combine(titleDirectory, "Windows", "2026-10-25.csv");
+            File.AppendAllText(titleFile, "malformed,row\n");
+            Check(titleStore.RecordedTitles().Count == 4, "Title list spans all dates and handles quoted CSV");
+            Check(titleStore.DeleteTitles(new[] { "", "  " }) == 0, "Blank patterns cannot delete history");
+            Check(titleStore.DeleteTitles(new[] { "private", "秘密", "PRIVATE" }) == 3, "Case insensitive substring deletion across dates without double counting");
+            var titleRemaining = titleStore.Read(start.AddDays(-1), start.AddDays(60), out invalid);
+            Check(titleRemaining.Count == 2 && titleRemaining.Any(r => r.WindowTitle == "公開作品") &&
+                titleRemaining.Any(r => r.WindowTitle == ""), "Unmatched and legacy records survive title deletion");
+            Check(File.ReadAllText(titleFile).Contains("malformed,row") && invalid == 1, "Malformed rows are preserved during deletion");
+            Check(titleStore.DeleteTitles(new[] { "private" }) == 0 && !Directory.GetFiles(Path.Combine(titleDirectory, "Windows"), "*.tmp").Any(),
+                "Repeated deletion is safe and leaves no temporary files");
+            var pendingTitles = new WindowActivity();
+            pendingTitles.Add(new WindowIdentity("app", "Private document"), 0, 2);
+            pendingTitles.Add(new WindowIdentity("app", "公開作品"), 0, 3);
+            pendingTitles.ClearTitles(new[] { "private" });
+            Check(pendingTitles.Snapshot(start).Single().Values[0] == 3, "Title deletion prevents pending matches from returning on save");
             string deletionDirectory = Path.Combine(directory, "deletion-test");
             var deletionStore = new HistoryStore(deletionDirectory);
             deletionStore.Append(new HistoryRecord { Time = start, Application = "CLIP", WindowTitle = "作品A" });
