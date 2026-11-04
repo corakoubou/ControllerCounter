@@ -186,6 +186,27 @@ internal static class HistoryTests
             Check(preferencesWarning != null && restored.TimeSpacing == 40, "Corrupt settings fall back to defaults with a warning");
             string workDirectory = Path.Combine(directory, "work-history");
             var workStore = new HistoryStore(workDirectory);
+            var excluded = new WindowActivity();
+            excluded.SetExcludedTitles(new[] { " private ", "秘密", "", "   " });
+            var privateWindow = new WindowIdentity("Browser", "My PRIVATE document");
+            var allowedWindow = new WindowIdentity("private", "Public document");
+            for (int metric = 0; metric < 6; metric++)
+                Check(!excluded.Add(privateWindow, metric, 1), "Excluded title rejects metric " + metric);
+            Check(excluded.IsExcluded(new WindowIdentity("Editor", "秘密の作品")), "Unicode title substring matches");
+            Check(excluded.Add(allowedWindow, 0, 1), "Application name alone does not exclude");
+            excluded.BeginDrag(privateWindow);
+            Check(!excluded.AddMovement(allowedWindow, 96, true), "Excluded drag stays excluded outside its window");
+            excluded.EndDrag();
+            excluded.BeginDrag(allowedWindow);
+            Check(excluded.AddMovement(privateWindow, 48, true), "Allowed drag keeps its starting owner");
+            Check(!excluded.AddMovement(privateWindow, 96, false), "Excluded hover movement is rejected");
+            Check(excluded.Snapshot(start).All(r => r.WindowTitle == allowedWindow.Title), "Excluded titles never enter pending records");
+            excluded.SetExcludedTitles(new string[0]);
+            Check(excluded.Add(privateWindow, 0, 1), "Removing exclusion resumes recording");
+            var exclusionPreferences = new ViewPreferences { ExcludedTitles = new[] { "秘密", "private" } };
+            exclusionPreferences.Save(preferencesPath);
+            Check(ViewPreferences.Load(preferencesPath, out preferencesWarning).ExcludedTitles.SequenceEqual(exclusionPreferences.ExcludedTitles),
+                "Exclusions persist across restart");
             var activity = new WindowActivity();
             var artA = new WindowIdentity("CLIPStudioPaint", "作品A, \"試作\".clip* - CLIP STUDIO PAINT");
             var artB = new WindowIdentity("CLIPStudioPaint", "作品B.clip - CLIP STUDIO PAINT");

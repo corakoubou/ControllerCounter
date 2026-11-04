@@ -93,6 +93,9 @@ namespace ControllerCounter
             btnImportCsv.Top = 10;
             btnImportCsv.Click += (s, e) => ImportCsvWithDialog();
 
+            var exclusions = new Button { Text = "記録対象外の設定", Left = 250, Top = 10, Width = 150, Height = 30 };
+            exclusions.Click += (s, e) => EditRecordingExclusions();
+            panel.Controls.Add(exclusions);
             panel.Controls.Add(btnExportCsv);
             panel.Controls.Add(btnImportCsv);
 
@@ -329,8 +332,7 @@ namespace ControllerCounter
                     if (!pressedKeys.Contains(keyCode))
                     {
                         pressedKeys.Add(keyCode);
-                        keyCount++;
-                        windowActivity.Add(windowContext.Foreground(), 0, 1);
+                        if (windowActivity.Add(windowContext.Foreground(), 0, 1)) keyCount++;
                     }
                 }
                 else if (message == WM_KEYUP || message == WM_SYSKEYUP)
@@ -375,9 +377,8 @@ namespace ControllerCounter
                 {
                     double distance = GetDistance(previousMousePoint.Value, currentPoint);
 
-                    if (distance > 0)
+                    if (distance > 0 && windowActivity.AddMovement(owner, distance, isLeftDragging))
                     {
-                        windowActivity.AddMovement(owner, distance, isLeftDragging);
                         if (isLeftDragging)
                         {
                             dragDistance += distance;
@@ -394,8 +395,7 @@ namespace ControllerCounter
                 switch (message)
                 {
                     case WM_LBUTTONDOWN:
-                        leftClickCount++;
-                        windowActivity.Add(owner, 1, 1);
+                        if (windowActivity.Add(owner, 1, 1)) leftClickCount++;
                         windowActivity.BeginDrag(owner);
                         isLeftDragging = true;
                         break;
@@ -406,13 +406,11 @@ namespace ControllerCounter
                         break;
 
                     case WM_RBUTTONDOWN:
-                        rightClickCount++;
-                        windowActivity.Add(owner, 2, 1);
+                        if (windowActivity.Add(owner, 2, 1)) rightClickCount++;
                         break;
 
                     case WM_MOUSEWHEEL:
-                        wheelCount++;
-                        windowActivity.Add(owner, 3, 1);
+                        if (windowActivity.Add(owner, 3, 1)) wheelCount++;
                         break;
                 }
             }

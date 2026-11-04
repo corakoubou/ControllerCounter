@@ -20,22 +20,34 @@ namespace ControllerCounter
     {
         private readonly Dictionary<string, HistoryRecord> pending = new Dictionary<string, HistoryRecord>();
         private WindowIdentity dragOwner;
+        private string[] excludedTitles = new string[0];
+
+        public void SetExcludedTitles(IEnumerable<string> titles)
+        {
+            excludedTitles = (titles ?? new string[0]).Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        public bool IsExcluded(WindowIdentity owner)
+        {
+            return owner != null && excludedTitles.Any(t => owner.Title.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
 
         public void ClearPending() { pending.Clear(); }
         public void BeginDrag(WindowIdentity owner) { dragOwner = owner ?? WindowIdentity.Unknown; }
         public void EndDrag() { dragOwner = null; }
-        public void AddMovement(WindowIdentity hover, double pixels, bool dragging)
+        public bool AddMovement(WindowIdentity hover, double pixels, bool dragging)
         {
-            Add(dragging ? dragOwner ?? hover : hover, dragging ? 5 : 4, pixels);
+            return Add(dragging ? dragOwner ?? hover : hover, dragging ? 5 : 4, pixels);
         }
-        public void Add(WindowIdentity owner, int metric, double amount)
+        public bool Add(WindowIdentity owner, int metric, double amount)
         {
-            if (amount <= 0) return;
+            if (amount <= 0 || IsExcluded(owner)) return false;
             owner = owner ?? WindowIdentity.Unknown;
             HistoryRecord record;
             if (!pending.TryGetValue(owner.Key, out record))
                 pending.Add(owner.Key, record = new HistoryRecord { Application = owner.Application, WindowTitle = owner.Title });
             record.Values[metric] += amount;
+            return true;
         }
         public List<HistoryRecord> Snapshot(DateTimeOffset time)
         {

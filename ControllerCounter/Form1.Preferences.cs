@@ -23,6 +23,7 @@ namespace ControllerCounter
         {
             string warning;
             viewPreferences = ViewPreferences.Load(ViewPreferencesPath, out warning);
+            windowActivity.SetExcludedTitles(viewPreferences.ExcludedTitles);
             applyingPreferences = true;
             try
             {
@@ -55,6 +56,32 @@ namespace ControllerCounter
             valueAxisMaximum.ValueChanged += (s, e) => StoreMetricAxisPreferences();
             // Flush changes if the application closes before the debounce timer fires.
             FormClosed += (s, e) => { SaveViewPreferences(); preferencesSaveTimer.Dispose(); };
+        }
+
+        private void EditRecordingExclusions()
+        {
+            using (var dialog = new Form { Text = "記録対象外のタイトル", Size = new System.Drawing.Size(520, 360),
+                StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false })
+            {
+                var help = new Label { Dock = DockStyle.Top, Height = 55,
+                    Text = "タイトルに含まれる文字列を1行に1つ登録してください。\n大文字・小文字は区別しません。保存後の入力から適用します。", Padding = new Padding(8) };
+                var names = new TextBox { Dock = DockStyle.Fill, Multiline = true, AcceptsReturn = true,
+                    ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, viewPreferences.ExcludedTitles ?? new string[0]) };
+                var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft };
+                var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel };
+                var save = new Button { Text = "保存", DialogResult = DialogResult.OK };
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(save);
+                dialog.Controls.Add(names);
+                dialog.Controls.Add(help);
+                dialog.Controls.Add(buttons);
+                dialog.AcceptButton = save;
+                dialog.CancelButton = cancel;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                viewPreferences.ExcludedTitles = names.Lines;
+                windowActivity.SetExcludedTitles(names.Lines);
+                SaveViewPreferences();
+            }
         }
 
         private static void SelectSaved(ComboBox box, string value)
