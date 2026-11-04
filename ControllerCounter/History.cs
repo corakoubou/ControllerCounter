@@ -163,6 +163,128 @@ namespace ControllerCounter
             return files.Count;
         }
 
+        private const string CsvHeader = "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels,Application,WindowTitle";
+        private const string LegacyCsvHeader = "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels";
+
+        private static string CsvRecord(HistoryRecord record)
+        {
+            return record.Time.ToString("o", CultureInfo.InvariantCulture) + "," +
+                string.Join(",", record.Values.Select(v => v.ToString("R", CultureInfo.InvariantCulture))) + "," +
+                Escape(record.Application) + "," + Escape(record.WindowTitle);
+        }
+
+        private static bool TryReadRecord(string line, out HistoryRecord record)
+        {
+            record = new HistoryRecord();
+            var cells = ParseCsv(line);
+            if ((cells.Length != 7 && cells.Length != 9) || !DateTimeOffset.TryParseExact(cells[0], "o",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out record.Time)) return false;
+            for (int i = 0; i < 6; i++)
+                if (!double.TryParse(cells[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out record.Values[i]) ||
+                    double.IsNaN(record.Values[i]) || double.IsInfinity(record.Values[i]) || record.Values[i] < 0) return false;
+            if (cells.Length == 9) { record.Application = cells[7]; record.WindowTitle = cells[8]; }
+            return true;
+        }
+
+        private List<HistoryRecord> ReadAllRecords(out int invalidRows)
+        {
+            var records = new List<HistoryRecord>();
+            invalidRows = 0;
+            foreach (string file in DailyFiles())
+                foreach (string line in File.ReadLines(file))
+                {
+                    if (line == CsvHeader || line == LegacyCsvHeader) continue;
+                    HistoryRecord record;
+                    if (TryReadRecord(line, out record)) records.Add(record);
+                    else invalidRows++;
+                }
+            return records.OrderBy(r => r.Time).ToList();
+        }
+
+        public int ExportCsv(string path, out int invalidRows)
+        {
+            string target = Path.GetFullPath(path);
+            string storage = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (target.StartsWith(storage, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("自動保存用の履歴フォルダー以外を出力先に指定してください。");
+            var records = ReadAllRecords(out invalidRows);
+            string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(true)))
+                {
+                    writer.WriteLine(CsvHeader);
+                    foreach (var record in records) writer.WriteLine(CsvRecord(record));
+                }
+                if (File.Exists(target)) File.Replace(temporary, target, null);
+                else File.Move(temporary, target);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            return records.Count;
+        }
+
+        public int ImportCsv(string path, out int duplicates)
+        {
+            var incoming = new List<HistoryRecord>();
+            // Validate the entire input before changing any history files.
+            using (var reader = new StreamReader(path, new UTF8Encoding(false, true), true))
+            {
+                string header = reader.ReadLine();
+                if (header != CsvHeader && header != LegacyCsvHeader)
+                    throw new FormatException("履歴CSVの見出しが一致しません。履歴CSV出力で作成したファイルを指定してください。");
+                string line;
+                int number = 1;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    number++;
+                    HistoryRecord record;
+                    if (ParseCsv(line).Length != (header == CsvHeader ? 9 : 7) || !TryReadRecord(line, out record))
+                        throw new FormatException(number + "行目の日時・数値・CSV形式が正しくありません。読み込みを中止しました。");
+                    incoming.Add(record);
+                }
+            }
+            int ignored;
+            var existing = ReadAllRecords(out ignored).GroupBy(RecordKey).ToDictionary(g => g.Key, g => g.Count());
+            var additions = new List<HistoryRecord>();
+            duplicates = 0;
+            foreach (var record in incoming)
+            {
+                string key = RecordKey(record);
+                int count;
+                if (existing.TryGetValue(key, out count) && count > 0) { existing[key] = count - 1; duplicates++; }
+                else additions.Add(record);
+            }
+            if (additions.Count == 0) return 0;
+            string folder = Path.Combine(directory, "Windows");
+            Directory.CreateDirectory(folder);
+            foreach (var day in additions.GroupBy(r => r.Time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))
+            {
+                string target = Path.Combine(folder, day.Key + ".csv");
+                string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                    {
+                        if (File.Exists(target))
+                            foreach (string line in File.ReadLines(target)) writer.WriteLine(line);
+                        else writer.WriteLine(CsvHeader);
+                        foreach (var record in day) writer.WriteLine(CsvRecord(record));
+                    }
+                    if (File.Exists(target)) File.Replace(temporary, target, null);
+                    else File.Move(temporary, target);
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            }
+            return additions.Count;
+        }
+
+        private static string RecordKey(HistoryRecord record)
+        {
+            return record.Time.UtcDateTime.Ticks.ToString(CultureInfo.InvariantCulture) + "," +
+                string.Join(",", record.Values.Select(v => v.ToString("R", CultureInfo.InvariantCulture))) + "," +
+                Escape(record.Application) + "," + Escape(record.WindowTitle);
+        }
+
         public void Append(HistoryRecord record) { AppendBatch(new[] { record }); }
 
         public void AppendBatch(IList<HistoryRecord> records)

@@ -304,6 +304,43 @@ internal static class HistoryTests
             var noMatches = HistoryStore.FillChartGaps(new HistoryRecord[0], TimeSpan.FromMinutes(1), gapStart, gapStart.AddMinutes(2));
             Check(noMatches.Count == 3 && noMatches.All(r => r.Values.All(v => v == 0)),
                 "An unmatched artwork filter can show zero points across the recorded period");
+            string exchangeDirectory = Path.Combine(directory, "csv-exchange");
+            var exchangeStore = new HistoryStore(exchangeDirectory);
+            var exchangeRecord = new HistoryRecord { Time = start, Application = "Editor, \"日本語\"", WindowTitle = "作品, \"A\"", Values = new double[] { 2, 3, 4, 5, 96.25, 192.5 } };
+            exchangeStore.Append(exchangeRecord);
+            exchangeStore.Append(exchangeRecord); // Preserve genuine identical rows within a source file.
+            exchangeStore.Append(new HistoryRecord { Time = start.AddDays(40), WindowTitle = "遠い日付" });
+            File.WriteAllText(Path.Combine(exchangeDirectory, "2026-10-25.csv"),
+                "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels\n" + start.ToString("o") + ",7,0,0,0,0,0\n");
+            string exchangePath = Path.Combine(directory, "history-export.csv");
+            Check(exchangeStore.ExportCsv(exchangePath, out invalid) == 4 && invalid == 0, "Export includes all dates and legacy rows");
+            Check(File.ReadAllBytes(exchangePath).Take(3).SequenceEqual(new byte[] { 239, 187, 191 }), "History export uses UTF8 BOM for Japanese text");
+            var importedStore = new HistoryStore(Path.Combine(directory, "csv-imported"));
+            int duplicates;
+            Check(importedStore.ImportCsv(exchangePath, out duplicates) == 4 && duplicates == 0, "Import restores all raw records");
+            var importedRecords = importedStore.Read(start.AddDays(-1), start.AddDays(50), out invalid);
+            Check(importedRecords.Count == 4 && importedRecords.Count(r => r.Application == exchangeRecord.Application &&
+                r.WindowTitle == exchangeRecord.WindowTitle && r.Values.SequenceEqual(exchangeRecord.Values)) == 2,
+                "CSV round trip preserves quoted Unicode titles, metrics and identical source rows");
+            Check(importedStore.ImportCsv(exchangePath, out duplicates) == 0 && duplicates == 4, "Repeated import does not double count");
+            Check(exchangeStore.ImportCsv(exchangePath, out duplicates) == 0 && duplicates == 4, "Legacy records also deduplicate against nine-column export");
+            importedStore.Append(new HistoryRecord { Time = start, WindowTitle = "Existing record" });
+            Check(importedStore.ImportCsv(exchangePath, out duplicates) == 0 && importedStore.Read(start.AddDays(-1), start.AddDays(50), out invalid).Count == 5,
+                "Import preserves unrelated existing records");
+            string badExchange = Path.Combine(directory, "bad-history.csv");
+            File.WriteAllText(badExchange, File.ReadAllText(exchangePath) + "broken,row\n");
+            var rejectedStore = new HistoryStore(Path.Combine(directory, "csv-rejected"));
+            bool importRejected = false;
+            try { rejectedStore.ImportCsv(badExchange, out duplicates); } catch (FormatException) { importRejected = true; }
+            Check(importRejected && !Directory.Exists(Path.Combine(directory, "csv-rejected")), "Malformed import is rejected before any rows are written");
+            File.WriteAllText(badExchange, "Keys,LeftClicks\n1,2\n");
+            importRejected = false;
+            try { rejectedStore.ImportCsv(badExchange, out duplicates); } catch (FormatException) { importRejected = true; }
+            Check(importRejected, "Session counter CSV cannot be mistaken for history CSV");
+            bool exportProtected = false;
+            try { exchangeStore.ExportCsv(Path.Combine(exchangeDirectory, "2026-10-25.csv"), out invalid); } catch (IOException) { exportProtected = true; }
+            Check(exportProtected, "Export cannot overwrite live history files");
+            Check(exchangeStore.ExportCsv(exchangePath, out invalid) == 4, "Existing export can be replaced atomically");
             string titleDirectory = Path.Combine(directory, "title-deletion");
             var titleStore = new HistoryStore(titleDirectory);
             titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "Private, \"Note\"", Values = new double[] { 1, 0, 0, 0, 0, 0 } });

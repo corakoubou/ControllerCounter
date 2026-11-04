@@ -30,6 +30,58 @@ namespace ControllerCounter
         private HistoryChartData chartData = new HistoryChartData(new HistoryRecord[0], TimeSpan.FromMinutes(1));
         private bool historyDirty = true;
 
+        private void ExportHistoryCsv()
+        {
+            recordTimer.Stop();
+            try
+            {
+                using (var dialog = new SaveFileDialog { Filter = "履歴CSV (*.csv)|*.csv", DefaultExt = "csv",
+                    AddExtension = true, FileName = "ControllerCounter-History-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv",
+                    Title = "全期間の履歴をCSV出力（表示中の絞り込みによらず全件）" })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    if (!SaveHistorySample()) return;
+                    int invalid;
+                    int count = historyStore.ExportCsv(dialog.FileName, out invalid);
+                    historyStatus.Text = count + "件の全履歴をCSV出力しました。" +
+                        (invalid > 0 ? " 形式が壊れた" + invalid + "行は出力していません。" : "");
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException)
+            {
+                MessageBox.Show(this, "履歴CSVを出力できませんでした。\n" + ex.Message, "CSV出力エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { if (!IsDisposed) recordTimer.Start(); }
+        }
+
+        private void ImportHistoryCsv()
+        {
+            recordTimer.Stop();
+            try
+            {
+                using (var dialog = new OpenFileDialog { Filter = "履歴CSV (*.csv)|*.csv", Title = "履歴CSVを追加読み込み" })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    if (!SaveHistorySample()) return;
+                    int duplicates;
+                    int count = historyStore.ImportCsv(dialog.FileName, out duplicates);
+                    historyDirty = true;
+                    RefreshHistory();
+                    historyStatus.Text = count + "件の履歴を追加しました（重複" + duplicates + "件を除外）。期間・絞り込みを変更して確認できます。";
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException ||
+                ex is FormatException || ex is System.Text.DecoderFallbackException)
+            {
+                historyDirty = true;
+                RefreshHistory();
+                MessageBox.Show(this, "履歴CSVを読み込めませんでした。\n" + ex.Message +
+                    "\n保存中のエラーでは、一部の日付だけ追加されている可能性があります。再読み込み時は重複を除外します。",
+                    "CSV読み込みエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { if (!IsDisposed) recordTimer.Start(); }
+        }
+
         private void SetupHistoryUi(TabPage page)
         {
             var filters = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42, AutoSize = true };
@@ -45,6 +97,12 @@ namespace ControllerCounter
             var refresh = new Button { Text = "更新", AutoSize = true };
             refresh.Click += (s, e) => RefreshHistory();
             filters.Controls.Add(refresh);
+            var exportHistory = new Button { Text = "全履歴CSV出力", AutoSize = true };
+            exportHistory.Click += (s, e) => ExportHistoryCsv();
+            filters.Controls.Add(exportHistory);
+            var importHistory = new Button { Text = "履歴CSV読み込み", AutoSize = true };
+            importHistory.Click += (s, e) => ImportHistoryCsv();
+            filters.Controls.Add(importHistory);
             var deleteTitles = new Button { Text = "タイトルを選んで削除", AutoSize = true };
             deleteTitles.Click += (s, e) => DeleteTitleHistory();
             filters.Controls.Add(deleteTitles);
