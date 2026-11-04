@@ -103,6 +103,9 @@ namespace ControllerCounter
             var importHistory = new Button { Text = "履歴CSV読み込み", AutoSize = true };
             importHistory.Click += (s, e) => ImportHistoryCsv();
             filters.Controls.Add(importHistory);
+            var normalize = new Button { Text = "履歴の正規化（0レコード削除）", AutoSize = true };
+            normalize.Click += (s, e) => NormalizeHistory();
+            filters.Controls.Add(normalize);
             var deleteTitles = new Button { Text = "タイトルを選んで削除", AutoSize = true };
             deleteTitles.Click += (s, e) => DeleteTitleHistory();
             filters.Controls.Add(deleteTitles);

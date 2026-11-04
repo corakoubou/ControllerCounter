@@ -8,6 +8,41 @@ namespace ControllerCounter
 {
     public partial class Form1
     {
+        private void NormalizeHistory()
+        {
+            bool filterWasPending = filterRefreshTimer.Enabled;
+            recordTimer.Stop();
+            filterRefreshTimer.Stop();
+            try
+            {
+                if (MessageBox.Show(this,
+                    "全期間の履歴から、キー・左右クリック・ホイール・移動・ドラッグがすべて0のレコードを削除します。\n" +
+                    "現在の期間・アプリ・タイトルの絞り込みによらず、旧形式の履歴も対象です。\n" +
+                    "入力のあるレコードと今回の累計は保持し、グラフの空白期間は引き続き補間します。\n\n正規化を実行しますか？",
+                    "履歴の正規化", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                int count = historyStore.NormalizeZeroRecords();
+                historyDirty = true;
+                RefreshHistory();
+                historyStatus.Text = "正規化が完了しました。無入力のレコードを" + count + "件削除しました。";
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException)
+            {
+                historyDirty = true;
+                RefreshHistory();
+                MessageBox.Show(this, "正規化を完了できませんでした。一部のファイルは処理済みの可能性があります。\n" + ex.Message,
+                    "履歴の正規化エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    recordTimer.Start();
+                    if (filterWasPending) filterRefreshTimer.Start();
+                }
+            }
+        }
+
         private void DeleteTitleHistory()
         {
             bool filterWasPending = filterRefreshTimer.Enabled;

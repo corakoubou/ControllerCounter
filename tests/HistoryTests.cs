@@ -341,6 +341,47 @@ internal static class HistoryTests
                 "A completely idle selected period still has its full graph timeline");
             Check(idleStore.Read(start, start.AddDays(2), out invalid).Count == 1,
                 "Chart interpolation never writes records back to history");
+            string normalizeDirectory = Path.Combine(directory, "normalize-history");
+            var normalizeStore = new HistoryStore(normalizeDirectory);
+            Check(normalizeStore.NormalizeZeroRecords() == 0 && !Directory.Exists(normalizeDirectory),
+                "Normalizing missing history creates no files");
+            Directory.CreateDirectory(Path.Combine(normalizeDirectory, "Windows"));
+            string legacyNormalize = Path.Combine(normalizeDirectory, "2026-10-25.csv");
+            string modernNormalize = Path.Combine(normalizeDirectory, "Windows", "2026-12-25.csv");
+            string legacyHeader = "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels";
+            string zeroLine = start.ToString("o") + ",0,0,0,0,0,0";
+            File.WriteAllText(legacyNormalize, legacyHeader + "\n" + zeroLine + "\n" + start.ToString("o") + ",0.0,0e0,0,0,0,0\n");
+            string modernHeader = legacyHeader + ",Application,WindowTitle";
+            File.WriteAllText(modernNormalize, modernHeader + "\n" + zeroLine + ",Editor,無入力\n");
+            for (int metric = 0; metric < 6; metric++)
+            {
+                var values = new string[] { "0", "0", "0", "0", "0", "0" };
+                values[metric] = metric >= 4 ? "0.00001" : "1";
+                File.AppendAllText(modernNormalize, start.ToString("o") + "," + string.Join(",", values) + ",Editor,作品\n");
+            }
+            File.AppendAllText(modernNormalize, "broken,row\n" + start.ToString("o") + ",NaN,0,0,0,0,0,Editor,不正値\n");
+            File.WriteAllText(Path.Combine(normalizeDirectory, "export.csv"), zeroLine);
+            Directory.CreateDirectory(Path.Combine(normalizeDirectory, "backup"));
+            File.WriteAllText(Path.Combine(normalizeDirectory, "backup", "2026-10-25.csv"), zeroLine);
+            Check(normalizeStore.NormalizeZeroRecords() == 3, "Normalization removes all-zero legacy and modern rows across all dates");
+            var normalizedRows = normalizeStore.Read(start.AddDays(-1), start.AddDays(70), out invalid);
+            Check(normalizedRows.Count == 6 && invalid == 2 && normalizedRows.All(r => r.Values.Any(v => v > 0)),
+                "Every metric independently protects active records, including tiny movement");
+            Check(File.ReadAllText(legacyNormalize).Trim() == legacyHeader && File.ReadAllText(modernNormalize).StartsWith(modernHeader),
+                "Normalization retains CSV headers even when no active records remain");
+            Check(File.ReadAllText(modernNormalize).Contains("broken,row") && File.ReadAllText(modernNormalize).Contains("NaN"),
+                "Unreadable records are preserved rather than mistaken for zero activity");
+            Check(File.ReadAllText(Path.Combine(normalizeDirectory, "export.csv")) == zeroLine &&
+                File.ReadAllText(Path.Combine(normalizeDirectory, "backup", "2026-10-25.csv")) == zeroLine,
+                "Normalization does not touch exports or backups");
+            byte[] normalizedBytes = File.ReadAllBytes(modernNormalize);
+            Check(normalizeStore.NormalizeZeroRecords() == 0 && File.ReadAllBytes(modernNormalize).SequenceEqual(normalizedBytes) &&
+                !Directory.GetFiles(normalizeDirectory, "*.tmp", SearchOption.AllDirectories).Any(),
+                "Repeated normalization is a no-op and leaves no temporary files");
+            var normalizedGraph = HistoryStore.FillChartGaps(HistoryStore.Aggregate(normalizedRows, TimeSpan.FromDays(1)),
+                TimeSpan.FromDays(1), start, start.AddDays(3));
+            Check(normalizedGraph.Count == 4 && normalizedGraph.Skip(1).All(r => r.Values.All(v => v == 0)),
+                "Normalized history still interpolates empty days through the selected range");
             string exchangeDirectory = Path.Combine(directory, "csv-exchange");
             var exchangeStore = new HistoryStore(exchangeDirectory);
             var exchangeRecord = new HistoryRecord { Time = start, Application = "Editor, \"日本語\"", WindowTitle = "作品, \"A\"", Values = new double[] { 2, 3, 4, 5, 96.25, 192.5 } };

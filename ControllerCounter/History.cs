@@ -144,6 +144,30 @@ namespace ControllerCounter
             return deleted;
         }
 
+        public int NormalizeZeroRecords()
+        {
+            int deleted = 0;
+            foreach (string file in DailyFiles())
+            {
+                string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                int matches = 0;
+                try
+                {
+                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                        foreach (string line in File.ReadLines(file))
+                        {
+                            HistoryRecord record;
+                            if (TryReadRecord(line, out record) && record.Values.All(v => v == 0)) matches++;
+                            else writer.WriteLine(line);
+                        }
+                    // Only replace a complete file. Keep headers, active records and unreadable rows.
+                    if (matches > 0) { File.Replace(temporary, file, null); deleted += matches; }
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            }
+            return deleted;
+        }
+
         public int DeleteAll()
         {
             // Only recognized daily files belong to this feature. Never remove
