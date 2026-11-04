@@ -289,15 +289,10 @@ namespace ControllerCounter
                 var rangeStart = (now - spans[historyRange.SelectedIndex]).LocalDateTime;
                 chartFrom = new DateTimeOffset(new DateTime(rangeStart.Ticks / chartUnit.Ticks * chartUnit.Ticks, DateTimeKind.Local));
                 chartRecords = HistoryStore.Aggregate(records, chartUnit);
-                // Use the full recorded time span, including intervals belonging to
-                // other artwork, so a filtered zero interval also appears in the chart.
-                var graphRecords = allRecords.Count == 0 ? new List<HistoryRecord>() :
-                    HistoryStore.FillChartGaps(chartRecords, chartUnit, allRecords[0].Time, allRecords[allRecords.Count - 1].Time);
-                if (graphRecords.Count > 0)
-                {
-                    chartFrom = graphRecords[0].Time;
-                    chartTo = graphRecords[graphRecords.Count - 1].Time.Add(chartUnit);
-                }
+                // The selected time range defines the axis, even when there are no records.
+                // Zero buckets exist only in memory for graph rendering.
+                var graphRecords = HistoryStore.FillChartGaps(chartRecords, chartUnit, chartFrom, now);
+                chartTo = graphRecords[graphRecords.Count - 1].Time.Add(chartUnit);
                 chartData = new HistoryChartData(graphRecords, chartUnit);
                 historyGrid.RowCount = chartRecords.Count;
                 historyGrid.Invalidate();

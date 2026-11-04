@@ -233,7 +233,7 @@ internal static class HistoryTests
                 "Committing a snapshot preserves events received after that snapshot");
             workStore.AppendBatch(remaining);
             activity.Commit(remaining);
-            Check(activity.Snapshot(start.AddMinutes(1)).Single().Values.All(v => v == 0),
+            Check(activity.Snapshot(start.AddMinutes(1)).Count == 0,
                 "Saved activity is not recorded twice");
             var workRecords = workStore.Read(start, start.AddMinutes(2), out invalid);
             Check(invalid == 0 && workRecords.Count == 4 && workRecords.Any(r => r.WindowTitle == artA.Title),
@@ -257,7 +257,7 @@ internal static class HistoryTests
             Check(workRecords.Sum(r => r.Values[0]) == 16 && HistoryStore.Filter(workRecords, "", "作品A").Sum(r => r.Values[0]) == 3,
                 "Legacy history remains visible in all-records view without inventing artwork attribution");
             var normalizedTitle = new WindowIdentity("CLIP", "作品\r\nC");
-            workStore.Append(new HistoryRecord { Time = start, Application = normalizedTitle.Application, WindowTitle = normalizedTitle.Title });
+            workStore.Append(new HistoryRecord { Time = start, Application = normalizedTitle.Application, WindowTitle = normalizedTitle.Title, Values = new double[] { 1, 0, 0, 0, 0, 0 } });
             Check(workStore.Read(start, start, out invalid).Any(r => r.WindowTitle == "作品  C") && invalid == 0,
                 "Multiline captions are stored on one CSV line");
             var retryActivity = new WindowActivity();
@@ -304,12 +304,49 @@ internal static class HistoryTests
             var noMatches = HistoryStore.FillChartGaps(new HistoryRecord[0], TimeSpan.FromMinutes(1), gapStart, gapStart.AddMinutes(2));
             Check(noMatches.Count == 3 && noMatches.All(r => r.Values.All(v => v == 0)),
                 "An unmatched artwork filter can show zero points across the recorded period");
+            var idleActivity = new WindowActivity();
+            string idleDirectory = Path.Combine(directory, "idle-history");
+            var idleStore = new HistoryStore(idleDirectory);
+            idleStore.AppendBatch(idleActivity.Snapshot(start));
+            idleStore.Append(new HistoryRecord { Time = start });
+            Check(!Directory.Exists(idleDirectory), "Idle snapshots and zero samples create no history folder or file");
+            idleActivity.Add(new WindowIdentity("Editor", "作品"), 0, 2);
+            var activeBatch = idleActivity.Snapshot(start.AddSeconds(30));
+            idleStore.AppendBatch(activeBatch);
+            idleActivity.Commit(activeBatch);
+            string idleFile = Directory.GetFiles(Path.Combine(idleDirectory, "Windows"), "*.csv").Single();
+            long idleLength = new FileInfo(idleFile).Length;
+            for (int tick = 1; tick <= 2880; tick++)
+                idleStore.AppendBatch(idleActivity.Snapshot(start.AddSeconds(30 + tick * 30)));
+            Check(new FileInfo(idleFile).Length == idleLength && idleActivity.Snapshot(start.AddDays(1)).Count == 0,
+                "An entire idle day writes no heartbeat records");
+            var dayRows = HistoryStore.Aggregate(new[] {
+                new HistoryRecord { Time = gapStart, Values = new double[] { 2, 0, 0, 0, 0, 0 } },
+                new HistoryRecord { Time = gapStart.AddDays(2), Values = new double[] { 3, 0, 0, 0, 0, 0 } }
+            }, TimeSpan.FromDays(1));
+            var dayGaps = HistoryStore.FillChartGaps(dayRows, TimeSpan.FromDays(1), gapStart, gapStart.AddDays(4));
+            Check(dayGaps.Count == 5 && dayGaps.Select(r => r.Values[0]).SequenceEqual(new double[] { 2, 0, 3, 0, 0 }),
+                "Empty middle and trailing days remain on the selected timeline");
+            var secondRows = HistoryStore.Aggregate(new[] {
+                new HistoryRecord { Time = gapStart.AddSeconds(1), Values = new double[] { 2, 0, 0, 0, 0, 0 } },
+                new HistoryRecord { Time = gapStart.AddSeconds(4), Values = new double[] { 3, 0, 0, 0, 0, 0 } }
+            }, TimeSpan.FromSeconds(1));
+            var secondGaps = HistoryStore.FillChartGaps(secondRows, TimeSpan.FromSeconds(1), gapStart, gapStart.AddSeconds(6));
+            var secondData = new HistoryChartData(secondGaps, TimeSpan.FromSeconds(1));
+            Check(secondGaps.Select(r => r.Values[0]).SequenceEqual(new double[] { 0, 2, 0, 0, 3, 0, 0 }) &&
+                Enumerable.Range(0, secondData.Count).Select(i => secondData.Value(i, 0, true)).SequenceEqual(new double[] { 0, 2, 2, 2, 5, 5, 5 }),
+                "Second gaps show zero interval activity and flat cumulative totals");
+            var emptyDay = HistoryStore.FillChartGaps(new HistoryRecord[0], TimeSpan.FromHours(1), gapStart, gapStart.AddDays(1));
+            Check(emptyDay.Count == 25 && emptyDay.All(r => r.Values.All(v => v == 0)),
+                "A completely idle selected period still has its full graph timeline");
+            Check(idleStore.Read(start, start.AddDays(2), out invalid).Count == 1,
+                "Chart interpolation never writes records back to history");
             string exchangeDirectory = Path.Combine(directory, "csv-exchange");
             var exchangeStore = new HistoryStore(exchangeDirectory);
             var exchangeRecord = new HistoryRecord { Time = start, Application = "Editor, \"日本語\"", WindowTitle = "作品, \"A\"", Values = new double[] { 2, 3, 4, 5, 96.25, 192.5 } };
             exchangeStore.Append(exchangeRecord);
             exchangeStore.Append(exchangeRecord); // Preserve genuine identical rows within a source file.
-            exchangeStore.Append(new HistoryRecord { Time = start.AddDays(40), WindowTitle = "遠い日付" });
+            exchangeStore.Append(new HistoryRecord { Time = start.AddDays(40), WindowTitle = "遠い日付", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
             File.WriteAllText(Path.Combine(exchangeDirectory, "2026-10-25.csv"),
                 "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels\n" + start.ToString("o") + ",7,0,0,0,0,0\n");
             string exchangePath = Path.Combine(directory, "history-export.csv");
@@ -324,7 +361,7 @@ internal static class HistoryTests
                 "CSV round trip preserves quoted Unicode titles, metrics and identical source rows");
             Check(importedStore.ImportCsv(exchangePath, out duplicates) == 0 && duplicates == 4, "Repeated import does not double count");
             Check(exchangeStore.ImportCsv(exchangePath, out duplicates) == 0 && duplicates == 4, "Legacy records also deduplicate against nine-column export");
-            importedStore.Append(new HistoryRecord { Time = start, WindowTitle = "Existing record" });
+            importedStore.Append(new HistoryRecord { Time = start, WindowTitle = "Existing record", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
             Check(importedStore.ImportCsv(exchangePath, out duplicates) == 0 && importedStore.Read(start.AddDays(-1), start.AddDays(50), out invalid).Count == 5,
                 "Import preserves unrelated existing records");
             string badExchange = Path.Combine(directory, "bad-history.csv");
@@ -344,9 +381,9 @@ internal static class HistoryTests
             string titleDirectory = Path.Combine(directory, "title-deletion");
             var titleStore = new HistoryStore(titleDirectory);
             titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "Private, \"Note\"", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
-            titleStore.Append(new HistoryRecord { Time = start.AddDays(45), WindowTitle = "PRIVATE other" });
-            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "公開作品" });
-            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "秘密作品" });
+            titleStore.Append(new HistoryRecord { Time = start.AddDays(45), WindowTitle = "PRIVATE other", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
+            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "公開作品", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
+            titleStore.Append(new HistoryRecord { Time = start, WindowTitle = "秘密作品", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
             File.WriteAllText(Path.Combine(titleDirectory, "2026-10-25.csv"), "Time,Keys,LeftClicks,RightClicks,Wheel,MousePixels,DragPixels\n" + start.ToString("o") + ",1,0,0,0,0,0\n");
             string titleFile = Path.Combine(titleDirectory, "Windows", "2026-10-25.csv");
             File.AppendAllText(titleFile, "malformed,row\n");
@@ -366,8 +403,8 @@ internal static class HistoryTests
             Check(pendingTitles.Snapshot(start).Single().Values[0] == 3, "Title deletion prevents pending matches from returning on save");
             string deletionDirectory = Path.Combine(directory, "deletion-test");
             var deletionStore = new HistoryStore(deletionDirectory);
-            deletionStore.Append(new HistoryRecord { Time = start, Application = "CLIP", WindowTitle = "作品A" });
-            deletionStore.Append(new HistoryRecord { Time = start.AddDays(1), Application = "Browser", WindowTitle = "別作品" });
+            deletionStore.Append(new HistoryRecord { Time = start, Application = "CLIP", WindowTitle = "作品A", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
+            deletionStore.Append(new HistoryRecord { Time = start.AddDays(1), Application = "Browser", WindowTitle = "別作品", Values = new double[] { 1, 0, 0, 0, 0, 0 } });
             File.WriteAllText(Path.Combine(deletionDirectory, "2026-10-25.csv"), "legacy history");
             File.WriteAllText(Path.Combine(deletionDirectory, "export.csv"), "export to preserve");
             File.WriteAllText(Path.Combine(deletionDirectory, "view-settings.xml"), "settings to preserve");

@@ -289,6 +289,7 @@ namespace ControllerCounter
 
         public void AppendBatch(IList<HistoryRecord> records)
         {
+            records = records.Where(r => r.Values.Any(v => v > 0)).ToList();
             if (records.Count == 0) return;
             string date = records[0].Time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             if (records.Any(r => r.Time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) != date))

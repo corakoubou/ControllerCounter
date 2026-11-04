@@ -60,7 +60,6 @@ namespace ControllerCounter
         {
             var result = pending.Values.Select(r => new HistoryRecord { Time = time, Application = r.Application,
                 WindowTitle = r.WindowTitle, Values = (double[])r.Values.Clone() }).ToList();
-            if (result.Count == 0) result.Add(new HistoryRecord { Time = time });
             return result;
         }
         public void Commit(IEnumerable<HistoryRecord> saved)
