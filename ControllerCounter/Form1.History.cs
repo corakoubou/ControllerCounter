@@ -14,6 +14,7 @@ namespace ControllerCounter
         private readonly HistoryStore historyStore = new HistoryStore(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ControllerCounter", "History"));
         private Timer recordTimer;
+        private readonly DragRecordSound dragRecordSound = new DragRecordSound();
         private readonly WindowActivity windowActivity = new WindowActivity();
         private ComboBox applicationFilter, artworkFilter;
         private Timer filterRefreshTimer;
@@ -211,7 +212,7 @@ namespace ControllerCounter
             InitializeViewPreferences();
             LayoutHistoryChart(true);
             recordTimer = new Timer { Interval = 30000 };
-            recordTimer.Tick += (s, e) => SaveHistorySample();
+            recordTimer.Tick += (s, e) => SaveHistorySample(playDragSound: true);
             recordTimer.Start();
             RefreshHistory();
         }
@@ -248,7 +249,7 @@ namespace ControllerCounter
             return box;
         }
 
-        private bool SaveHistorySample()
+        private bool SaveHistorySample(bool playDragSound = false)
         {
             var records = windowActivity.Snapshot(DateTimeOffset.Now);
             try
@@ -257,13 +258,19 @@ namespace ControllerCounter
                 windowActivity.Commit(records);
                 historyDirty = true;
                 RefreshHistory(false);
-                return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is SecurityException)
             {
                 historyStatus.Text = "記録の保存に失敗しました。次回に再試行します: " + ex.Message;
                 return false;
             }
+
+            if (playDragSound)
+            {
+                double dragMeters = PixelsToMeters(records.Sum(record => record.Values[5]));
+                if (dragMeters > 0) dragRecordSound.Play(dragMeters);
+            }
+            return true;
         }
 
         private void RefreshHistory(bool resetScroll = true)

@@ -296,6 +296,7 @@ namespace ControllerCounter
         {
             recordTimer.Stop();
             recordTimer.Dispose();
+            dragRecordSound.Dispose();
             updateTimer.Stop();
             updateTimer.Dispose();
             UnhookWindowsHookEx(keyboardHookId);

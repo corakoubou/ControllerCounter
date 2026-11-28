@@ -51,6 +51,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="History.cs" />
+    <Compile Include="DragRecordSound.cs" />
     <Compile Include="WindowActivity.cs" />
     <Compile Include="WindowContextResolver.cs" />
     <Compile Include="ViewPreferences.cs" />
